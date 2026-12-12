@@ -4,6 +4,19 @@ As of version 1.10.0, all notable changes to ObsoHTML are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+* Ensured `<` followed by anything but a letter doesn’t start a tag, so comparisons and text like `a < b` no longer lead to reported attributes (like `border` in `if (a < b) { const border = 1; }`), and `< font>` is no longer reported
+* Skipped comments, the text of `textarea` and `title`, and SVG and MathML, which have `image`, `align`, and the like of their own
+* Ensured capitalized components and type arguments in JavaScript and TypeScript files (like `<Image>`, `<Center>`, or `useRef<Element>`), and their props, aren’t reported
+
+### Added
+
+* Added a `jsx` option to `checkMarkup()` and `locateMarkup()`, under which tag names are case-sensitive and capitalized tags are components; the CLI uses it for `.js`, `.jsx`, `.ts`, and `.tsx` files
+* Documented limitations in the README
+
 ## [2.1.1] - 2026-10-14
 
 ### Added

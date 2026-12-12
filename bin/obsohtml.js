@@ -8,6 +8,9 @@ import { locateMarkup } from '../src/index.js';
 // Directories to skip during traversal
 const EXCLUDED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'vendor']);
 
+// Extensions of files read as JSX, where capitalized tags are components
+const JSX_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx']);
+
 // Default project directory (the working directory)
 const defaultProjectDirectory = '.';
 
@@ -16,7 +19,8 @@ let foundObsolete = false;
 
 // Function to find obsolete elements and attributes in a file
 function findObsolete(filePath) {
-  const { elements, attributes } = locateMarkup(fs.readFileSync(filePath, 'utf8'));
+  const jsx = JSX_EXTENSIONS.has(path.extname(filePath));
+  const { elements, attributes } = locateMarkup(fs.readFileSync(filePath, 'utf8'), { jsx });
 
   for (const { name, line, col } of elements) {
     foundObsolete = true;
