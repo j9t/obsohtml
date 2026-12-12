@@ -4,7 +4,7 @@
 
 ObsoHTML is a Node.js tool designed to scan HTML, PHP, Nunjucks, Twig, JavaScript, and TypeScript files for obsolete and proprietary HTML elements and attributes. It helps you identify and update deprecated HTML code to be sure to use web standards.
 
-ObsoHTML has inherent limitations and may not find all obsolete elements and attributes. If you run into a problem, please [file an issue](https://github.com/j9t/obsohtml/issues).
+ObsoHTML has inherent [limitations](#limitations) and may not find all obsolete elements and attributes. If you run into a problem, please [file an issue](https://github.com/j9t/obsohtml/issues).
 
 ## Usage
 
@@ -66,19 +66,22 @@ const located = locateMarkup('<center>\n<img align=left></center>');
 // attributes: [{ name: 'align', line: 2, col: 6 }]
 ```
 
-#### `checkMarkup(html)`
+#### `checkMarkup(html, options)`
 
 Checks an HTML string for obsolete and proprietary elements and attributes.
 
-* **Parameter**: `html` (string)—the HTML content to check
-* **Returns**: `{ elements: string[], attributes: string[] }`—arrays of found obsolete element and attribute names
+* **Parameters:**
+  * `html` (string)—the HTML content to check
+  * `options` (object, optional):
+    * `jsx` (boolean, default `false`)—reads `html` as JSX: tag names are case-sensitive, and capitalized tags (like `<Image>`) are components, which aren’t checked; the CLI uses this for JavaScript and TypeScript files
+* **Returns:** `{ elements: string[], attributes: string[] }`—arrays of found obsolete element and attribute names
 
-#### `locateMarkup(html)`
+#### `locateMarkup(html, options)`
 
 Locates every obsolete and proprietary element and attribute in an HTML string.
 
-* **Parameter**: `html` (string)—the HTML content to check
-* **Returns**: `{ elements: Occurrence[], attributes: Occurrence[] }`—every occurrence as `{ name, line, col }`, sorted by position (lines and columns start at 1; for elements, the column points to `<`, for attributes to the attribute name)
+* **Parameters:** `html` and `options`, like `checkMarkup()`
+* **Returns:** `{ elements: Occurrence[], attributes: Occurrence[] }`—every occurrence as `{ name, line, col }`, sorted by position (lines and columns start at 1; for elements, the column points to `<`, for attributes to the attribute name)
 
 #### `obsoleteElements`
 
@@ -93,6 +96,22 @@ Array of obsolete or proprietary HTML attribute names checked by ObsoHTML.
 The script will output messages to the console indicating any obsolete elements or attributes found in the scanned files, one per occurrence, along with where they were detected (`path:line:col`).
 
 The script exits with code `1` if any obsolete HTML is found, and `0` if none is found, making it suitable for use in CI pipelines.
+
+## Limitations
+
+ObsoHTML scans markup with regular expressions rather than parsing it, as most of the files it checks—templates, JavaScript, TypeScript—aren’t pure HTML. It follows HTML where that’s cheap:
+
+* Only `<` followed by a letter starts a tag, so code and text like `a < b` aren’t mistaken for markup.
+* Comments, the text of `textarea` and `title`, and SVG and MathML—which have elements and attributes like `image` and `align` of their own—aren’t checked (except for HTML in SVG’s `foreignObject`).
+* Quoted attribute values are values, so code like `<img alt="<center>">` reports nothing, and comment-like text in them (like `title="<!--"`) doesn’t hide what follows.
+
+Some cases remain:
+
+* Template syntax isn’t understood, so `<p {{ border }}>` reports `border`, and attributes written by template code (like `<td <?= $align ?>>`) aren’t found.
+* Markup in strings is checked on purpose, as it may end up in a page (like `innerHTML = '<center>'`), but markup that is put together from parts isn’t found.
+* JavaScript and TypeScript files are read as JSX, so capitalized HTML in strings (like `'<CENTER>'`) isn’t found.
+* An attribute directly following a quoted value without whitespace (like `<td class="x"align=left>`) isn’t found.
+* Nested SVG ends the skipped region at the first `</svg>`; and comments, `textarea`, `title`, `svg`, and `math` that are never closed are checked as usual.
 
 ## Background
 
