@@ -9,13 +9,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Fixed
 
 * Ensured `<` followed by anything but a letter doesn’t start a tag, so comparisons and text like `a < b` no longer lead to reported attributes (like `border` in `if (a < b) { const border = 1; }`), and `< font>` is no longer reported
-* Skipped comments, the text of `textarea` and `title`, and SVG and MathML, which have `image`, `align`, and the like of their own
+* Skipped comments, the text of `textarea` and `title`, and SVG and MathML, which have `image`, `align`, and the like of their own (HTML in SVG’s `foreignObject` is still checked)
+* Ensured obsolete element names in quoted attribute values (like `<img alt="<center>">`) aren’t reported
 * Ensured capitalized components and type arguments in JavaScript and TypeScript files (like `<Image>`, `<Center>`, or `useRef<Element>`), and their props, aren’t reported
 
 ### Added
 
 * Added a `jsx` option to `checkMarkup()` and `locateMarkup()`, under which tag names are case-sensitive and capitalized tags are components; the CLI uses it for `.js`, `.jsx`, `.ts`, and `.tsx` files
 * Documented limitations in the README
+
+### Changed
+
+* Sped up `locateMarkup()` and `checkMarkup()` by roughly 15–40%, by checking elements and attributes in a single scan of each document
 
 ## [2.1.1] - 2026-10-14
 

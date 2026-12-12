@@ -17,82 +17,66 @@ export const obsoleteAttributes = Object.freeze([
  */
 const compile = source => ({ html: new RegExp(source, 'gi'), jsx: new RegExp(source, 'g') });
 
-// One regex for all elements, so a document is scanned once rather than once
-// per element; as in HTML, tags start with `<` and a letter, and names end
-// where HTML ends them, so custom elements like `font-awesome-icon` don’t
-// match (and `frame` doesn’t match `frameset`)
-const elementRegexes = compile(`<(${obsoleteElements.join('|')})(?=[\\s/>]|$)`);
+const obsoleteElementSet = new Set(obsoleteElements);
 
-// Tag-like spans (from `<` and a letter up to `>`), and, within them, quoted
-// values to skip and obsolete attribute names preceded by whitespace; as in
-// HTML’s tokenizer, quotes only delimit values right after `=`
-const tagRegexes = compile(String.raw`<[a-z](?:[^>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*`);
+// Comments, and tags from `<` and a letter up to `>`, so the document is walked
+// once for elements, attributes, and regions not to check; names end where HTML
+// ends them, so custom elements like `font-awesome-icon` don’t match
+// (and `frame` doesn’t match `frameset`); as in HTML’s tokenizer, quotes only
+// delimit values right after `=`; as nothing after the name is required, no tag
+// is searched for again from a later position
+const tokenRegex = /<!--|<([a-zA-Z][^\s/>]*)(?:[^>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*>?/g;
+
+// Within tags, quoted values to skip and obsolete attribute names preceded by whitespace
 const tagAttributeRegex = new RegExp(`=\\s*"[^"]*"|=\\s*'[^']*'|\\s(${obsoleteAttributes.join('|')})(?=[\\s/>=]|$)`, 'gi');
 
-// Openers of regions not to check: comments, `textarea` and `title` (which
-// hold text), and SVG and MathML (which have `image`, `align`, and the like
-// of their own); group 2 marks self-closing tags, which open nothing
-const regionRegexes = compile(String.raw`<!--|<(textarea|title|svg|math)(?=[\s/>])[^>]*?(\/?)>`);
-const regionCloserRegexes = {
+// Elements whose content isn’t checked: `textarea` and `title` hold text,
+// and SVG and MathML have `image`, `align`, and the like of their own
+const regionElements = new Set(['textarea', 'title', 'svg', 'math']);
+
+// Elements whose content is checked but, being code, can’t open regions
+const codeElements = new Set(['script', 'style']);
+
+const closerRegexes = {
   '!--': compile('-->'),
   textarea: compile(String.raw`<\/textarea\s*>`),
   title: compile(String.raw`<\/title\s*>`),
   svg: compile(String.raw`<\/svg\s*>`),
   math: compile(String.raw`<\/math\s*>`),
+  script: compile(String.raw`<\/script\s*>`),
+  style: compile(String.raw`<\/style\s*>`),
 };
+
+// SVG’s `foreignObject` holds HTML, which is checked
+const foreignObjectRegexes = compile(String.raw`<foreignObject(?=[\s/>])[^>]*>?|<\/foreignObject\s*>`);
 
 /**
  * @typedef {{ jsx?: boolean }} Options
  * @typedef {'html' | 'jsx'} Mode
+ * @typedef {(kind: 'element' | 'attribute', name: string, offset: number) => (boolean | undefined)} OnFound
  */
 
 /**
- * Return the start and end offsets of every region not to check, flat and in
- * order. Regions that are never closed are checked, as in code, an opener
- * may just be a string.
+ * Call `onFound` with the kind, lowercase name, and offset of every obsolete
+ * element and attribute. Stops early when `onFound` returns false. Regions
+ * that are never closed are checked, as in code, an opener may just be a string.
  *
  * @param {string} html
  * @param {Mode} mode
- * @returns {number[]}
+ * @param {OnFound} onFound
  */
-function findRegions(html, mode) {
-  const regions = [];
+function scanMarkup(html, mode, onFound) {
+  const scanRegex = new RegExp(tokenRegex);
+  // One copy per scan rather than one per tag
+  const attributeRegex = new RegExp(tagAttributeRegex);
   /** @type {Set<string>} */
   const unclosed = new Set();
-  const regionRegex = new RegExp(regionRegexes[mode]);
-  let m;
-  while ((m = regionRegex.exec(html)) !== null) {
-    if (m[2]) continue;
-    const name = m[1] ? m[1].toLowerCase() : '!--';
-    // Without a closer, later openers of the same name have none either
-    if (unclosed.has(name)) continue;
-    const closerRegex = regionCloserRegexes[/** @type {keyof typeof regionCloserRegexes} */ (name)][mode];
-    closerRegex.lastIndex = regionRegex.lastIndex;
-    const closer = closerRegex.exec(html);
-    if (closer === null) {
-      unclosed.add(name);
-      continue;
-    }
-    // Comments are skipped whole, elements from after their start tag
-    regions.push(m[1] ? regionRegex.lastIndex : m.index, closer.index);
-    regionRegex.lastIndex = closerRegex.lastIndex;
-  }
-  return regions;
-}
-
-/**
- * Call `onMatch` with every match of `regex` that starts outside `regions`.
- * Stops early when `onMatch` returns false.
- *
- * @param {string} html
- * @param {RegExp} regex
- * @param {number[]} regions
- * @param {(m: RegExpExecArray) => (boolean | undefined)} onMatch
- */
-function scan(html, regex, regions, onMatch) {
-  // A copy per scan, as `lastIndex` is jumped past regions
-  const scanRegex = new RegExp(regex);
+  // Start and end offsets of SVG content to skip, flat and in order
+  /** @type {number[]} */
+  const regions = [];
   let i = 0;
+  // Where the current `script` or `style` content ends
+  let codeEnd = -1;
   let m;
   while ((m = scanRegex.exec(html)) !== null) {
     while (i < regions.length && regions[i + 1] <= m.index) i += 2;
@@ -100,53 +84,77 @@ function scan(html, regex, regions, onMatch) {
       scanRegex.lastIndex = regions[i + 1];
       continue;
     }
-    if (onMatch(m) === false) return;
+    const inCode = m.index < codeEnd;
+    let name = '!--';
+    if (m[1] !== undefined) {
+      // In JSX, capitalized names (like `Image` or `Title`) are components
+      if (mode === 'jsx' && m[1][0] < 'a') continue;
+      name = mode === 'html' ? m[1].toLowerCase() : m[1];
+      if (obsoleteElementSet.has(name) && onFound('element', name, m.index) === false) return;
+      if (!scanTag(m[0], m.index, attributeRegex, onFound)) return;
+      if (!regionElements.has(name) && !codeElements.has(name)) continue;
+      if (!m[0].endsWith('>') || m[0].endsWith('/>')) continue;
+    }
+    // Without a closer, later openers of the same name have none either
+    if (inCode || unclosed.has(name)) continue;
+    const closerRegex = closerRegexes[/** @type {keyof typeof closerRegexes} */ (name)][mode];
+    closerRegex.lastIndex = scanRegex.lastIndex;
+    const closer = closerRegex.exec(html);
+    if (closer === null) {
+      unclosed.add(name);
+    } else if (codeElements.has(name)) {
+      codeEnd = closer.index;
+    } else if (name === 'svg') {
+      pushSvgRegions(regions, html, scanRegex.lastIndex, closer.index, mode);
+    } else {
+      // Comments are skipped whole, elements from after their start tag
+      scanRegex.lastIndex = closerRegex.lastIndex;
+    }
   }
 }
 
 /**
- * Call `onFound` with the lowercase name and offset of every obsolete element.
+ * Push the start and end offsets of SVG content from `start` to `end`,
+ * leaving out the content of `foreignObject` elements.
  *
- * @param {string} html
- * @param {Mode} mode
  * @param {number[]} regions
- * @param {(name: string, offset: number) => void} onFound
+ * @param {string} html
+ * @param {number} start
+ * @param {number} end
+ * @param {Mode} mode
  */
-function scanElements(html, mode, regions, onFound) {
-  scan(html, elementRegexes[mode], regions, m => {
-    onFound(m[1].toLowerCase(), m.index);
-  });
+function pushSvgRegions(regions, html, start, end, mode) {
+  // A slice, so the search ends with the SVG content
+  const content = html.slice(start, end);
+  const foreignObjectRegex = new RegExp(foreignObjectRegexes[mode]);
+  // Where the current SVG span starts, or -1 within `foreignObject`
+  let from = 0;
+  let m;
+  while ((m = foreignObjectRegex.exec(content)) !== null) {
+    if (m[0][1] === '/') {
+      if (from === -1) from = m.index;
+    } else if (from !== -1 && m[0].endsWith('>') && !m[0].endsWith('/>')) {
+      regions.push(start + from, start + foreignObjectRegex.lastIndex);
+      from = -1;
+    }
+  }
+  if (from !== -1) regions.push(start + from, end);
 }
 
 /**
- * Call `onFound` with the lowercase name and offset of every obsolete attribute.
- * Stops early when `onFound` returns false.
- *
- * @param {string} html
- * @param {Mode} mode
- * @param {number[]} regions
- * @param {(name: string, offset: number) => (boolean | undefined)} onFound
- */
-function scanAttributes(html, mode, regions, onFound) {
-  // One copy per scan rather than one per tag
-  const attributeRegex = new RegExp(tagAttributeRegex);
-  scan(html, tagRegexes[mode], regions, tag => scanTag(tag[0], tag.index, attributeRegex, onFound));
-}
-
-/**
- * Scan one tag for `scanAttributes`, returning false to stop. A function of its own
+ * Scan one tag for `scanMarkup`, returning false to stop. A function of its own
  * rather than an inner loop, which V8 would keep deoptimizing on every exit.
  *
  * @param {string} tag
  * @param {number} offset
  * @param {RegExp} attributeRegex
- * @param {(name: string, offset: number) => (boolean | undefined)} onFound
+ * @param {OnFound} onFound
  * @returns {boolean}
  */
 function scanTag(tag, offset, attributeRegex, onFound) {
   let m;
   while ((m = attributeRegex.exec(tag)) !== null) {
-    if (m[1] && onFound(m[1].toLowerCase(), offset + m.index + 1) === false) return false;
+    if (m[1] && onFound('attribute', m[1].toLowerCase(), offset + m.index + 1) === false) return false;
   }
   return true;
 }
@@ -186,19 +194,13 @@ function positionFinder(html) {
 export function locateMarkup(html, { jsx = false } = {}) {
   if (typeof html !== 'string') throw new TypeError('`html` must be a string');
 
-  const mode = jsx ? 'jsx' : 'html';
-  const regions = findRegions(html, mode);
   /** @type {{ name: string, offset: number }[]} */
   const elements = [];
   /** @type {{ name: string, offset: number }[]} */
   const attributes = [];
 
-  scanElements(html, mode, regions, (name, offset) => {
-    elements.push({ name, offset });
-  });
-
-  scanAttributes(html, mode, regions, (name, offset) => {
-    attributes.push({ name, offset });
+  scanMarkup(html, jsx ? 'jsx' : 'html', (kind, name, offset) => {
+    (kind === 'element' ? elements : attributes).push({ name, offset });
   });
 
   // The line index is a scan of its own, so clean documents skip it
@@ -223,21 +225,14 @@ export function locateMarkup(html, { jsx = false } = {}) {
 export function checkMarkup(html, { jsx = false } = {}) {
   if (typeof html !== 'string') throw new TypeError('`html` must be a string');
 
-  const mode = jsx ? 'jsx' : 'html';
-  const regions = findRegions(html, mode);
-
   /** @type {Set<string>} */
   const namesElements = new Set();
-  scanElements(html, mode, regions, name => {
-    namesElements.add(name);
-  });
-
   /** @type {Set<string>} */
   const namesAttributes = new Set();
-  scanAttributes(html, mode, regions, name => {
-    namesAttributes.add(name);
-    // Once every obsolete attribute is found, nothing can change the result
-    return namesAttributes.size < obsoleteAttributes.length;
+  scanMarkup(html, jsx ? 'jsx' : 'html', (kind, name) => {
+    (kind === 'element' ? namesElements : namesAttributes).add(name);
+    // Once everything obsolete is found, nothing can change the result
+    return namesElements.size < obsoleteElements.length || namesAttributes.size < obsoleteAttributes.length;
   });
 
   return {

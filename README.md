@@ -102,7 +102,8 @@ The script exits with code `1` if any obsolete HTML is found, and `0` if none is
 ObsoHTML scans markup with regular expressions rather than parsing it, as most of the files it checks—templates, JavaScript, TypeScript—aren’t pure HTML. It follows HTML where that’s cheap:
 
 * Only `<` followed by a letter starts a tag, so code and text like `a < b` aren’t mistaken for markup.
-* Comments, the text of `textarea` and `title`, and SVG and MathML (which have elements and attributes like `image` and `align` of their own) aren’t checked.
+* Comments, the text of `textarea` and `title`, and SVG and MathML—which have elements and attributes like `image` and `align` of their own—aren’t checked (except for HTML in SVG’s `foreignObject`).
+* Quoted attribute values are values, so code like `<img alt="<center>">` reports nothing, and comment-like text in them (like `title="<!--"`) doesn’t hide what follows.
 
 Some cases remain:
 

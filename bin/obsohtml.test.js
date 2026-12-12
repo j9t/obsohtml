@@ -339,6 +339,36 @@ describe('`checkMarkup` on text and code', () => {
     }
   });
 
+  test('Ignores comment and region markers in quoted values', () => {
+    assert.deepEqual(checkMarkup('<img alt="<!--"><center><p title="-->">'), { elements: ['center'], attributes: [] });
+    assert.deepEqual(checkMarkup("<img alt='<svg>'><font><p title='</svg>'>"), { elements: ['font'], attributes: [] });
+  });
+
+  test('Ignores comment and region markers in scripts and styles', () => {
+    assert.deepEqual(checkMarkup('<script>s = "<!--";</script><center><script>t = "-->";</script>'), { elements: ['center'], attributes: [] });
+    assert.deepEqual(checkMarkup('<style>p::after { content: "<title>"; }</style><font><style>/* </title> */</style>'), { elements: ['font'], attributes: [] });
+  });
+
+  test('Checks HTML in SVG’s `foreignObject`', () => {
+    for (const jsx of [false, true]) {
+      const html = '<svg><image/><foreignObject width="1"><center><img align=left></foreignObject><image/><foreignObject/><image/></svg>';
+      assert.deepEqual(checkMarkup(html, { jsx }), { elements: ['center'], attributes: ['align'] }, `Expected findings with \`jsx\` ${jsx}`);
+    }
+  });
+
+  test('Stays linear on many unclosed region openers', () => {
+    const n = 50000;
+    for (const html of ['<svg '.repeat(n), '<title '.repeat(n), '<textarea x=" '.repeat(n), '<!--<script '.repeat(n), `<svg>${'<foreignObject '.repeat(n)}</svg>`]) {
+      for (const jsx of [false, true]) {
+        const start = performance.now();
+        checkMarkup(html, { jsx });
+        locateMarkup(html, { jsx });
+        const ms = performance.now() - start;
+        assert.ok(ms < 1000, `Took ${Math.round(ms)} ms for ${html.slice(0, 20)} with \`jsx\` ${jsx}`);
+      }
+    }
+  });
+
   test('Ignores capitalized components and their props with `jsx`', () => {
     for (const html of ['<Image src={src} />', '<Center>A</Center>', 'useRef<Element | null>(null)', '<Box align="center" />', '<Ui.Font border={0} />']) {
       assert.deepEqual(checkMarkup(html, { jsx: true }), { elements: [], attributes: [] }, `Expected no findings for: ${html}`);
