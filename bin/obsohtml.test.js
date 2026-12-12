@@ -356,9 +356,28 @@ describe('`checkMarkup` on text and code', () => {
     }
   });
 
-  test('Stays linear on many unclosed region openers', () => {
+  test('Ends SVG and `foreignObject` at their end tags only', () => {
+    const cases = [
+      '<svg><foreignObject><p title="</foreignObject>"><center></foreignObject></svg>',
+      '<svg><rect title="</svg>" desc="<!--"/><image/></svg><center><!-- -->',
+      '<svg><foreignObject><!-- </foreignObject> --><center></foreignObject></svg>',
+      '<svg><svg></svg><image/></svg><center>',
+    ];
+    for (const html of cases) {
+      assert.deepEqual(checkMarkup(html).elements, ['center'], `Expected only 'center' for: ${html}`);
+    }
+  });
+
+  test('Detects elements in JSX props with `jsx`', () => {
+    assert.deepEqual(checkMarkup('<Box icon={<center />} />', { jsx: true }).elements, ['center']);
+    assert.deepEqual(checkMarkup('<div align="left" title={<font />}>', { jsx: true }), { elements: ['font'], attributes: ['align'] });
+    assert.deepEqual(checkMarkup('<Box label="<center>" />', { jsx: true }).elements, []);
+  });
+
+  test('Stays linear on many unclosed or nested region openers', () => {
     const n = 50000;
-    for (const html of ['<svg '.repeat(n), '<title '.repeat(n), '<textarea x=" '.repeat(n), '<!--<script '.repeat(n), `<svg>${'<foreignObject '.repeat(n)}</svg>`]) {
+    const nested = '<svg><foreignObject>'.repeat(n);
+    for (const html of ['<svg '.repeat(n), '<title '.repeat(n), '<textarea x=" '.repeat(n), '<!--<script '.repeat(n), `<svg>${'<foreignObject '.repeat(n)}</svg>`, `${nested}${'</foreignObject></svg>'.repeat(n)}`, `${nested}${'</p>'.repeat(n)}</svg>`]) {
       for (const jsx of [false, true]) {
         const start = performance.now();
         checkMarkup(html, { jsx });

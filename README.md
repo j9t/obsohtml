@@ -99,19 +99,19 @@ The script exits with code `1` if any obsolete HTML is found, and `0` if none is
 
 ## Limitations
 
-ObsoHTML scans markup with regular expressions rather than parsing it, as most of the files it checks—templates, JavaScript, TypeScript—aren’t pure HTML. It follows HTML where that’s cheap:
+ObsoHTML doesn’t parse HTML—most of the files it checks, like templates and scripts, aren’t pure HTML. Instead, it looks for tags (`<` followed by a letter) and checks their names and attributes, including tags in strings, as those may end up in a page (like `innerHTML = '<center>'`). It skips what isn’t HTML to check: comments, quoted attribute values, the text of `textarea` and `title`, SVG and MathML (except HTML in SVG’s `foreignObject`), and, in JavaScript and TypeScript files, capitalized components (like `<Image>`).
 
-* Only `<` followed by a letter starts a tag, so code and text like `a < b` aren’t mistaken for markup.
-* Comments, the text of `textarea` and `title`, and SVG and MathML—which have elements and attributes like `image` and `align` of their own—aren’t checked (except for HTML in SVG’s `foreignObject`).
-* Quoted attribute values are values, so code like `<img alt="<center>">` reports nothing, and comment-like text in them (like `title="<!--"`) doesn’t hide what follows.
+This works for most code, but ObsoHTML may still report what isn’t a problem:
 
-Some cases remain:
+* Template expressions in tags, like `border` in `<p {{ border }}>`
+* Markup following a comment, `textarea`, `title`, `svg`, or `math` that’s never closed, which browsers would ignore, but which ObsoHTML checks, as in code such an opener may just be a string
 
-* Template syntax isn’t understood, so `<p {{ border }}>` reports `border`, and attributes written by template code (like `<td <?= $align ?>>`) aren’t found.
-* Markup in strings is checked on purpose, as it may end up in a page (like `innerHTML = '<center>'`), but markup that is put together from parts isn’t found.
-* JavaScript and TypeScript files are read as JSX, so capitalized HTML in strings (like `'<CENTER>'`) isn’t found.
-* An attribute directly following a quoted value without whitespace (like `<td class="x"align=left>`) isn’t found.
-* Nested SVG ends the skipped region at the first `</svg>`; and comments, `textarea`, `title`, `svg`, and `math` that are never closed are checked as usual.
+And it may miss what is a problem:
+
+* Attributes written by template code (like `<td <?= $align ?>>`), and markup put together from parts
+* Capitalized HTML in JavaScript and TypeScript strings (like `'<CENTER>'`), which is read like JSX
+* Attributes directly following a quoted value (like `<td class="x"align=left>`)
+* In JSX, attributes following a prop that holds markup (like `align` in `<div title={<b />} align="left">`)
 
 ## Background
 

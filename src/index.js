@@ -19,23 +19,50 @@ const compile = source => ({ html: new RegExp(source, 'gi'), jsx: new RegExp(sou
 
 const obsoleteElementSet = new Set(obsoleteElements);
 
-// Comments, and tags from `<` and a letter up to `>`, so the document is walked
-// once for elements, attributes, and regions not to check; names end where HTML
-// ends them, so custom elements like `font-awesome-icon` don’t match
-// (and `frame` doesn’t match `frameset`); as in HTML’s tokenizer, quotes only
-// delimit values right after `=`; as nothing after the name is required, no tag
-// is searched for again from a later position
-const tokenRegex = /<!--|<([a-zA-Z][^\s/>]*)(?:[^>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*>?/g;
+// Comments, start tags, and end tags, from `<` and a letter up to `>`, so the
+// document is walked once for elements, attributes, and what not to check;
+// names end where HTML ends them, so custom elements like `font-awesome-icon`
+// don’t match (and `frame` doesn’t match `frameset`); as in HTML’s tokenizer,
+// quotes only delimit values right after `=`; as nothing after the name is
+// required, no tag is searched for again from a later position; in JSX, tags
+// also end before nested tags (like `<Box icon={<center />}>`)
+const startTagSources = {
+  html: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
+  jsx: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^<>=]+|<(?![a-zA-Z])|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
+};
+const endTagSources = {
+  html: String.raw`<\/([a-zA-Z][^\s/>]*)[^>]*>?`,
+  jsx: String.raw`<\/([a-zA-Z][^\s/>]*)[^<>]*>?`,
+};
+
+// End tags only matter within SVG and MathML, so elsewhere they’re left out
+const tokenRegexes = {
+  html: new RegExp(startTagSources.html, 'g'),
+  jsx: new RegExp(startTagSources.jsx, 'g'),
+};
+const foreignTokenRegexes = {
+  html: new RegExp(`${startTagSources.html}|${endTagSources.html}`, 'g'),
+  jsx: new RegExp(`${startTagSources.jsx}|${endTagSources.jsx}`, 'g'),
+};
 
 // Within tags, quoted values to skip and obsolete attribute names preceded by whitespace
 const tagAttributeRegex = new RegExp(`=\\s*"[^"]*"|=\\s*'[^']*'|\\s(${obsoleteAttributes.join('|')})(?=[\\s/>=]|$)`, 'gi');
 
-// Elements whose content isn’t checked: `textarea` and `title` hold text,
-// and SVG and MathML have `image`, `align`, and the like of their own
-const regionElements = new Set(['textarea', 'title', 'svg', 'math']);
-
-// Elements whose content is checked but, being code, can’t open regions
-const codeElements = new Set(['script', 'style']);
+// Elements whose content needs care: text (in `textarea` and `title`) and
+// foreign content (SVG and MathML, which have `image`, `align`, and the like
+// of their own) isn’t checked, though HTML in SVG’s `foreignObject` is; code
+// is checked but, as its markup may be strings, changes nothing about what is
+/** @type {Map<string, 'text' | 'foreign' | 'foreignObject' | 'code'>} */
+const elementKinds = new Map([
+  ['textarea', 'text'],
+  ['title', 'text'],
+  ['svg', 'foreign'],
+  ['math', 'foreign'],
+  ['foreignObject', 'foreignObject'],
+  ['foreignobject', 'foreignObject'],
+  ['script', 'code'],
+  ['style', 'code'],
+]);
 
 const closerRegexes = {
   '!--': compile('-->'),
@@ -47,9 +74,6 @@ const closerRegexes = {
   style: compile(String.raw`<\/style\s*>`),
 };
 
-// SVG’s `foreignObject` holds HTML, which is checked
-const foreignObjectRegexes = compile(String.raw`<foreignObject(?=[\s/>])[^>]*>?|<\/foreignObject\s*>`);
-
 /**
  * @typedef {{ jsx?: boolean }} Options
  * @typedef {'html' | 'jsx'} Mode
@@ -58,87 +82,123 @@ const foreignObjectRegexes = compile(String.raw`<foreignObject(?=[\s/>])[^>]*>?|
 
 /**
  * Call `onFound` with the kind, lowercase name, and offset of every obsolete
- * element and attribute. Stops early when `onFound` returns false. Regions
- * that are never closed are checked, as in code, an opener may just be a string.
+ * element and attribute. Stops early when `onFound` returns false. Elements
+ * that are never closed are checked, as in code, a start tag may just be a
+ * string.
  *
  * @param {string} html
  * @param {Mode} mode
  * @param {OnFound} onFound
  */
 function scanMarkup(html, mode, onFound) {
-  const scanRegex = new RegExp(tokenRegex);
+  const tokenRegex = new RegExp(tokenRegexes[mode]);
+  const foreignTokenRegex = new RegExp(foreignTokenRegexes[mode]);
   // One copy per scan rather than one per tag
   const attributeRegex = new RegExp(tagAttributeRegex);
-  /** @type {Set<string>} */
-  const unclosed = new Set();
-  // Start and end offsets of SVG content to skip, flat and in order
-  /** @type {number[]} */
-  const regions = [];
-  let i = 0;
+  // Open SVG, MathML, and `foreignObject` elements, innermost last
+  /** @type {string[]} */
+  const open = [];
+  // Without a prototype, so end tags like `</constructor>` find nothing
+  /** @type {Record<string, number>} */
+  const openCounts = Object.assign(Object.create(null), { svg: 0, math: 0, foreignObject: 0 });
+  // Where the next closer of each name starts, or -1 if there is none
+  /** @type {Map<string, number>} */
+  const closers = new Map();
   // Where the current `script` or `style` content ends
   let codeEnd = -1;
+  let scanRegex = tokenRegex;
   let m;
   while ((m = scanRegex.exec(html)) !== null) {
-    while (i < regions.length && regions[i + 1] <= m.index) i += 2;
-    if (i < regions.length && regions[i] <= m.index) {
-      scanRegex.lastIndex = regions[i + 1];
+    const position = scanRegex.lastIndex;
+    const inCode = m.index < codeEnd;
+    if (m[2] !== undefined) {
+      if (inCode) continue;
+      const endName = mode === 'html' ? m[2].toLowerCase() : m[2];
+      const openName = endName === 'foreignobject' ? 'foreignObject' : endName;
+      // Only names that are open are searched for, so other end tags cost nothing
+      if (!openCounts[openName]) continue;
+      const at = open.lastIndexOf(openName);
+      if (at !== -1) {
+        for (let j = at; j < open.length; j++) openCounts[open[j]]--;
+        open.length = at;
+        scanRegex = resumeAt(open.length === 0 ? tokenRegex : foreignTokenRegex, position);
+      }
       continue;
     }
-    const inCode = m.index < codeEnd;
     let name = '!--';
+    let kind;
     if (m[1] !== undefined) {
       // In JSX, capitalized names (like `Image` or `Title`) are components
       if (mode === 'jsx' && m[1][0] < 'a') continue;
       name = mode === 'html' ? m[1].toLowerCase() : m[1];
-      if (obsoleteElementSet.has(name) && onFound('element', name, m.index) === false) return;
-      if (!scanTag(m[0], m.index, attributeRegex, onFound)) return;
-      if (!regionElements.has(name) && !codeElements.has(name)) continue;
-      if (!m[0].endsWith('>') || m[0].endsWith('/>')) continue;
+      // Not `open[open.length - 1]`, which, reading past an empty array, is slow
+      const top = open.length === 0 ? undefined : open[open.length - 1];
+      if (top === undefined || top === 'foreignObject') {
+        if (obsoleteElementSet.has(name) && onFound('element', name, m.index) === false) return;
+        if (!scanTag(m[0], m.index, attributeRegex, onFound)) return;
+      }
+      kind = elementKinds.get(name);
+      if (kind === undefined || inCode || !m[0].endsWith('>') || m[0].endsWith('/>')) continue;
+      if (kind === 'foreign') {
+        if (findCloser(html, mode, name, position, closers) !== null) {
+          open.push(name);
+          openCounts[name]++;
+          scanRegex = resumeAt(foreignTokenRegex, position);
+        }
+        continue;
+      }
+      if (kind === 'foreignObject') {
+        // In HTML, names are lowercase by now; in JSX, only `foreignObject` is one
+        if (top === 'svg' && (mode === 'html' || name === 'foreignObject')) {
+          open.push(kind);
+          openCounts[kind]++;
+          scanRegex = resumeAt(foreignTokenRegex, position);
+        }
+        continue;
+      }
+    } else if (inCode) {
+      continue;
     }
-    // Without a closer, later openers of the same name have none either
-    if (inCode || unclosed.has(name)) continue;
-    const closerRegex = closerRegexes[/** @type {keyof typeof closerRegexes} */ (name)][mode];
-    closerRegex.lastIndex = scanRegex.lastIndex;
-    const closer = closerRegex.exec(html);
-    if (closer === null) {
-      unclosed.add(name);
-    } else if (codeElements.has(name)) {
-      codeEnd = closer.index;
-    } else if (name === 'svg') {
-      pushSvgRegions(regions, html, scanRegex.lastIndex, closer.index, mode);
-    } else {
-      // Comments are skipped whole, elements from after their start tag
-      scanRegex.lastIndex = closerRegex.lastIndex;
-    }
+    const closer = findCloser(html, mode, name, position, closers);
+    if (closer === null) continue;
+    if (kind === 'code') codeEnd = closer.index;
+    // Comments and text are skipped whole
+    else scanRegex = resumeAt(open.length === 0 ? tokenRegex : foreignTokenRegex, closer.lastIndex);
   }
 }
 
 /**
- * Push the start and end offsets of SVG content from `start` to `end`,
- * leaving out the content of `foreignObject` elements.
+ * Return `regex`, set to continue at `position`.
  *
- * @param {number[]} regions
- * @param {string} html
- * @param {number} start
- * @param {number} end
- * @param {Mode} mode
+ * @param {RegExp} regex
+ * @param {number} position
+ * @returns {RegExp}
  */
-function pushSvgRegions(regions, html, start, end, mode) {
-  // A slice, so the search ends with the SVG content
-  const content = html.slice(start, end);
-  const foreignObjectRegex = new RegExp(foreignObjectRegexes[mode]);
-  // Where the current SVG span starts, or -1 within `foreignObject`
-  let from = 0;
-  let m;
-  while ((m = foreignObjectRegex.exec(content)) !== null) {
-    if (m[0][1] === '/') {
-      if (from === -1) from = m.index;
-    } else if (from !== -1 && m[0].endsWith('>') && !m[0].endsWith('/>')) {
-      regions.push(start + from, start + foreignObjectRegex.lastIndex);
-      from = -1;
-    }
-  }
-  if (from !== -1) regions.push(start + from, end);
+function resumeAt(regex, position) {
+  regex.lastIndex = position;
+  return regex;
+}
+
+/**
+ * Return the start and end of the next closer of `name` from `from`, or null
+ * if there is none. Remembers where it is, so neither that stretch nor, once
+ * none is found, the rest of the document is searched again.
+ *
+ * @param {string} html
+ * @param {Mode} mode
+ * @param {string} name
+ * @param {number} from
+ * @param {Map<string, number>} closers
+ * @returns {{ index: number, lastIndex: number } | null}
+ */
+function findCloser(html, mode, name, from, closers) {
+  const known = closers.get(name);
+  if (known === -1) return null;
+  const closerRegex = closerRegexes[/** @type {keyof typeof closerRegexes} */ (name)][mode];
+  closerRegex.lastIndex = known !== undefined && known >= from ? known : from;
+  const closer = closerRegex.exec(html);
+  closers.set(name, closer === null ? -1 : closer.index);
+  return closer === null ? null : { index: closer.index, lastIndex: closerRegex.lastIndex };
 }
 
 /**
