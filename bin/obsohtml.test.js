@@ -368,6 +368,17 @@ describe('`checkMarkup` on text and code', () => {
     }
   });
 
+  test('Ends tags in scripts and styles at their end tags', () => {
+    assert.deepEqual(checkMarkup("<script>x = a<b c='</script><center>'</script>"), { elements: ['center'], attributes: [] });
+    assert.deepEqual(checkMarkup('<style>a<b c="</style><img align=left>"</style>'), { elements: [], attributes: ['align'] });
+  });
+
+  test('Checks markup after SVG and MathML without end tags of their own', () => {
+    for (const html of ['<svg><svg></svg><center>', '<svg><rect title="</svg>"/><center>', '<math><svg></svg><center>']) {
+      assert.deepEqual(checkMarkup(html).elements, ['center'], `Expected only 'center' for: ${html}`);
+    }
+  });
+
   test('Detects elements in JSX props with `jsx`', () => {
     assert.deepEqual(checkMarkup('<Box icon={<center />} />', { jsx: true }).elements, ['center']);
     assert.deepEqual(checkMarkup('<div align="left" title={<font />}>', { jsx: true }), { elements: ['font'], attributes: ['align'] });

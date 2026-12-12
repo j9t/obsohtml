@@ -28,6 +28,7 @@ const obsoleteElementSet = new Set(obsoleteElements);
 // also end before nested tags (like `<Box icon={<center />}>`)
 const startTagSources = {
   html: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
+  // @@ Resume tags after props holding markup (like `title={<b />}`), probably with a JSX parser
   jsx: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^<>=]+|<(?![a-zA-Z])|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
 };
 const endTagSources = {
@@ -68,8 +69,6 @@ const closerRegexes = {
   '!--': compile('-->'),
   textarea: compile(String.raw`<\/textarea\s*>`),
   title: compile(String.raw`<\/title\s*>`),
-  svg: compile(String.raw`<\/svg\s*>`),
-  math: compile(String.raw`<\/math\s*>`),
   script: compile(String.raw`<\/script\s*>`),
   style: compile(String.raw`<\/style\s*>`),
 };
@@ -86,31 +85,53 @@ const closerRegexes = {
  * that are never closed are checked, as in code, a start tag may just be a
  * string.
  *
+ * Given `paired`, reports nothing but adds the offset of every SVG and MathML
+ * start tag that gets closed, scanning from `from` with code ending at
+ * `codeEndFrom` until all are closed, and returns where it stopped.
+ *
  * @param {string} html
  * @param {Mode} mode
  * @param {OnFound} onFound
+ * @param {number} [from]
+ * @param {number} [codeEndFrom]
+ * @param {Set<number> | null} [paired]
+ * @returns {number | undefined}
  */
-function scanMarkup(html, mode, onFound) {
+function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = null) {
   const tokenRegex = new RegExp(tokenRegexes[mode]);
+  tokenRegex.lastIndex = from;
   const foreignTokenRegex = new RegExp(foreignTokenRegexes[mode]);
   // One copy per scan rather than one per tag
   const attributeRegex = new RegExp(tagAttributeRegex);
   // Open SVG, MathML, and `foreignObject` elements, innermost last
   /** @type {string[]} */
   const open = [];
+  // Where each of them starts
+  /** @type {number[]} */
+  const openAt = [];
   // Without a prototype, so end tags like `</constructor>` find nothing
   /** @type {Record<string, number>} */
   const openCounts = Object.assign(Object.create(null), { svg: 0, math: 0, foreignObject: 0 });
-  // Where the next closer of each name starts, or -1 if there is none
-  /** @type {Map<string, number>} */
-  const closers = new Map();
+  // Names without closers further on
+  /** @type {Set<string>} */
+  const unclosed = new Set();
+  // SVG and MathML start tags that get closed, as far as checked
+  /** @type {Set<number>} */
+  const closed = new Set();
+  let closedUntil = 0;
   // Where the current `script` or `style` content ends
-  let codeEnd = -1;
+  let codeEnd = codeEndFrom;
   let scanRegex = tokenRegex;
   let m;
   while ((m = scanRegex.exec(html)) !== null) {
-    const position = scanRegex.lastIndex;
     const inCode = m.index < codeEnd;
+    let tag = m[0];
+    // Tags in code end where the code does
+    if (inCode && scanRegex.lastIndex > codeEnd) {
+      tag = html.slice(m.index, codeEnd);
+      scanRegex.lastIndex = codeEnd;
+    }
+    const position = scanRegex.lastIndex;
     if (m[2] !== undefined) {
       if (inCode) continue;
       const endName = mode === 'html' ? m[2].toLowerCase() : m[2];
@@ -119,8 +140,13 @@ function scanMarkup(html, mode, onFound) {
       if (!openCounts[openName]) continue;
       const at = open.lastIndexOf(openName);
       if (at !== -1) {
-        for (let j = at; j < open.length; j++) openCounts[open[j]]--;
+        for (let j = at; j < open.length; j++) {
+          openCounts[open[j]]--;
+          paired?.add(openAt[j]);
+        }
         open.length = at;
+        openAt.length = at;
+        if (paired !== null && at === 0) return position;
         scanRegex = resumeAt(open.length === 0 ? tokenRegex : foreignTokenRegex, position);
       }
       continue;
@@ -133,15 +159,20 @@ function scanMarkup(html, mode, onFound) {
       name = mode === 'html' ? m[1].toLowerCase() : m[1];
       // Not `open[open.length - 1]`, which, reading past an empty array, is slow
       const top = open.length === 0 ? undefined : open[open.length - 1];
-      if (top === undefined || top === 'foreignObject') {
+      if (paired === null && (top === undefined || top === 'foreignObject')) {
         if (obsoleteElementSet.has(name) && onFound('element', name, m.index) === false) return;
-        if (!scanTag(m[0], m.index, attributeRegex, onFound)) return;
+        if (!scanTag(tag, m.index, attributeRegex, onFound)) return;
       }
       kind = elementKinds.get(name);
-      if (kind === undefined || inCode || !m[0].endsWith('>') || m[0].endsWith('/>')) continue;
+      if (kind === undefined || inCode || !tag.endsWith('>') || tag.endsWith('/>')) continue;
       if (kind === 'foreign') {
-        if (findCloser(html, mode, name, position, closers) !== null) {
+        // Only start tags that end tags close open foreign content
+        if (paired === null && m.index >= closedUntil) {
+          closedUntil = /** @type {number} */ (scanMarkup(html, mode, onFound, m.index, codeEnd, closed));
+        }
+        if (paired !== null || closed.has(m.index)) {
           open.push(name);
+          openAt.push(m.index);
           openCounts[name]++;
           scanRegex = resumeAt(foreignTokenRegex, position);
         }
@@ -151,6 +182,7 @@ function scanMarkup(html, mode, onFound) {
         // In HTML, names are lowercase by now; in JSX, only `foreignObject` is one
         if (top === 'svg' && (mode === 'html' || name === 'foreignObject')) {
           open.push(kind);
+          openAt.push(m.index);
           openCounts[kind]++;
           scanRegex = resumeAt(foreignTokenRegex, position);
         }
@@ -159,12 +191,13 @@ function scanMarkup(html, mode, onFound) {
     } else if (inCode) {
       continue;
     }
-    const closer = findCloser(html, mode, name, position, closers);
+    const closer = findCloser(html, mode, name, position, unclosed);
     if (closer === null) continue;
     if (kind === 'code') codeEnd = closer.index;
     // Comments and text are skipped whole
     else scanRegex = resumeAt(open.length === 0 ? tokenRegex : foreignTokenRegex, closer.lastIndex);
   }
+  return html.length;
 }
 
 /**
@@ -180,25 +213,26 @@ function resumeAt(regex, position) {
 }
 
 /**
- * Return the start and end of the next closer of `name` from `from`, or null
- * if there is none. Remembers where it is, so neither that stretch nor, once
- * none is found, the rest of the document is searched again.
+ * Return the next closer of `name` from `from`, or null if there is none,
+ * which is remembered, so the rest of the document isn’t searched again.
  *
  * @param {string} html
  * @param {Mode} mode
  * @param {string} name
  * @param {number} from
- * @param {Map<string, number>} closers
+ * @param {Set<string>} unclosed
  * @returns {{ index: number, lastIndex: number } | null}
  */
-function findCloser(html, mode, name, from, closers) {
-  const known = closers.get(name);
-  if (known === -1) return null;
+function findCloser(html, mode, name, from, unclosed) {
+  if (unclosed.has(name)) return null;
   const closerRegex = closerRegexes[/** @type {keyof typeof closerRegexes} */ (name)][mode];
-  closerRegex.lastIndex = known !== undefined && known >= from ? known : from;
+  closerRegex.lastIndex = from;
   const closer = closerRegex.exec(html);
-  closers.set(name, closer === null ? -1 : closer.index);
-  return closer === null ? null : { index: closer.index, lastIndex: closerRegex.lastIndex };
+  if (closer === null) {
+    unclosed.add(name);
+    return null;
+  }
+  return { index: closer.index, lastIndex: closerRegex.lastIndex };
 }
 
 /**
