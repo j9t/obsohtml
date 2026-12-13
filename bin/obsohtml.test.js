@@ -362,6 +362,7 @@ describe('`checkMarkup` on text and code', () => {
         assert.deepEqual(checkMarkup(html, { jsx }).elements, ['center'], `Expected only 'center' for ${html} with \`jsx\` ${jsx}`);
       }
     }
+    assert.deepEqual(checkMarkup('<svg><desc><title><font></title><center></desc><image/></svg>').elements, ['center']);
   });
 
   test('Ends SVG and `foreignObject` at their end tags only', () => {

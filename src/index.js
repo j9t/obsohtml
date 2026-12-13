@@ -181,8 +181,8 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
       const parent = integrationPoints.get(name);
       if ((kind === undefined && parent === undefined) || inCode || !tag.endsWith('>') || tag.endsWith('/>')) continue;
       // In integration points, same-named HTML elements are tracked, too,
-      // so their end tags close them
-      if (parent !== undefined && (top === parent || (top !== undefined && integrationPoints.has(top)))) {
+      // so their end tags close them (except `title`, whose text is skipped)
+      if (parent !== undefined && (top === parent || (kind !== 'text' && top !== undefined && integrationPoints.has(top)))) {
         open.push(name);
         openAt.push(m.index);
         openCounts[name]++;
