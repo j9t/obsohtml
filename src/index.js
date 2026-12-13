@@ -19,12 +19,6 @@ const compile = source => ({ html: new RegExp(source, 'gi'), jsx: new RegExp(sou
 
 const obsoleteElementSet = new Set(obsoleteElements);
 
-// In JSX, prop expressions are skipped as values when they hold no markup
-// and at most one level of nested braces; others are scanned as tag text
-const jsxStringSource = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60\\]|\\.)*\x60`;
-const jsxExpressionPartSource = String.raw`[^{}<"'\x60]|<(?![a-zA-Z])|${jsxStringSource}`;
-const jsxExpressionSource = String.raw`=\s*\{(?:${jsxExpressionPartSource}|\{(?:${jsxExpressionPartSource})*\})*\}`;
-
 // Comments, start tags, and end tags, from `<` and a letter up to `>`, so the
 // document is walked once for elements, attributes, and what not to check;
 // names end where HTML ends them, so custom elements like `font-awesome-icon`
@@ -35,7 +29,7 @@ const jsxExpressionSource = String.raw`=\s*\{(?:${jsxExpressionPartSource}|\{(?:
 const startTagSources = {
   html: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
   // @@ Resume tags after props holding markup (like `title={<b />}`), probably with a JSX parser
-  jsx: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^<>=]+|<(?![a-zA-Z])|${jsxExpressionSource}|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
+  jsx: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^<>=]+|<(?![a-zA-Z])|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
 };
 const endTagSources = {
   html: String.raw`<\/([a-zA-Z][^\s/>]*)[^>]*>?`,
@@ -54,11 +48,7 @@ const foreignTokenRegexes = {
 
 // Within tags, quoted values to skip (to the tag’s end if unterminated, as
 // where code ends a tag) and obsolete attribute names preceded by whitespace
-const tagAttributeSource = String.raw`=\s*"[^"]*(?:"|$)|=\s*'[^']*(?:'|$)|\s(${obsoleteAttributes.join('|')})(?=[\s/>=]|$)`;
-const tagAttributeRegexes = {
-  html: new RegExp(tagAttributeSource, 'gi'),
-  jsx: new RegExp(`${jsxExpressionSource}|${tagAttributeSource}`, 'gi'),
-};
+const tagAttributeRegex = new RegExp(`=\\s*"[^"]*(?:"|$)|=\\s*'[^']*(?:'|$)|\\s(${obsoleteAttributes.join('|')})(?=[\\s/>=]|$)`, 'gi');
 
 // Elements whose content needs care: text (in `textarea` and `title`) and
 // foreign content (SVG and MathML, which have `image`, `align`, and the like
@@ -113,7 +103,7 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
   tokenRegex.lastIndex = from;
   const foreignTokenRegex = new RegExp(foreignTokenRegexes[mode]);
   // One copy per scan rather than one per tag
-  const attributeRegex = new RegExp(tagAttributeRegexes[mode]);
+  const attributeRegex = new RegExp(tagAttributeRegex);
   // Open SVG, MathML, and `foreignObject` elements, innermost last
   /** @type {string[]} */
   const open = [];

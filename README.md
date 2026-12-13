@@ -99,12 +99,11 @@ The script exits with code `1` if any obsolete HTML is found, and `0` if none is
 
 ## Limitations
 
-ObsoHTML doesn’t parse HTML—most of the files it checks, like templates and scripts, aren’t pure HTML. Instead, it looks for tags (`<` followed by a letter) and checks their names and attributes, including tags in strings, as those may end up in a page (like `innerHTML = '<center>'`). It skips what isn’t HTML to check: comments, quoted attribute values, the text of `textarea` and `title`, SVG and MathML (except HTML in SVG’s `foreignObject`), and, in JavaScript and TypeScript files, capitalized components (like `<Image>`) and simple prop expressions (like `{a ? b : c}`).
+ObsoHTML doesn’t parse HTML—most of the files it checks, like templates and scripts, aren’t pure HTML. Instead, it looks for tags (`<` followed by a letter) and checks their names and attributes, including tags in strings, as those may end up in a page (like `innerHTML = '<center>'`). It skips what isn’t HTML to check: comments, quoted attribute values, the text of `textarea` and `title`, SVG and MathML (except HTML in SVG’s `foreignObject`), and, in JavaScript and TypeScript files, capitalized components (like `<Image>`).
 
 This works for most code, but ObsoHTML may still report what isn’t a problem:
 
 * Template expressions in tags, like `border` in `<p {{ border }}>`
-* In JSX, prop expressions holding markup or deeply nested braces, like `border` in `<div title={a ? border : <b />}>`
 * Markup following a comment, `textarea`, `title`, `svg`, or `math` that’s never closed, which browsers would ignore, but which ObsoHTML checks, as in code such an opener may just be a string
 
 And it may miss what is a problem:
