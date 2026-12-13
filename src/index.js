@@ -46,8 +46,9 @@ const foreignTokenRegexes = {
   jsx: new RegExp(`${startTagSources.jsx}|${endTagSources.jsx}`, 'g'),
 };
 
-// Within tags, quoted values to skip and obsolete attribute names preceded by whitespace
-const tagAttributeRegex = new RegExp(`=\\s*"[^"]*"|=\\s*'[^']*'|\\s(${obsoleteAttributes.join('|')})(?=[\\s/>=]|$)`, 'gi');
+// Within tags, quoted values to skip (to the tag’s end if unterminated, as
+// where code ends a tag) and obsolete attribute names preceded by whitespace
+const tagAttributeRegex = new RegExp(`=\\s*"[^"]*(?:"|$)|=\\s*'[^']*(?:'|$)|\\s(${obsoleteAttributes.join('|')})(?=[\\s/>=]|$)`, 'gi');
 
 // Elements whose content needs care: text (in `textarea` and `title`) and
 // foreign content (SVG and MathML, which have `image`, `align`, and the like
@@ -133,7 +134,8 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
     }
     const position = scanRegex.lastIndex;
     if (m[2] !== undefined) {
-      if (inCode) continue;
+      // Incomplete end tags, as at the end of the document, close nothing
+      if (inCode || !tag.endsWith('>')) continue;
       const endName = mode === 'html' ? m[2].toLowerCase() : m[2];
       const openName = endName === 'foreignobject' ? 'foreignObject' : endName;
       // Only names that are open are searched for, so other end tags cost nothing

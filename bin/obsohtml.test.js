@@ -334,7 +334,7 @@ describe('`checkMarkup` on text and code', () => {
   });
 
   test('Checks markup after regions that are never closed', () => {
-    for (const html of ['<!-- <center>', '<title><center>', 'const open = \'<svg>\';\nreturn <center>;']) {
+    for (const html of ['<!-- <center>', '<title><center>', 'const open = \'<svg>\';\nreturn <center>;', '<svg><center></svg', '<math><center></math']) {
       assert.deepEqual(checkMarkup(html).elements, ['center'], `Expected 'center' for: ${JSON.stringify(html)}`);
     }
   });
@@ -371,6 +371,7 @@ describe('`checkMarkup` on text and code', () => {
   test('Ends tags in scripts and styles at their end tags', () => {
     assert.deepEqual(checkMarkup("<script>x = a<b c='</script><center>'</script>"), { elements: ['center'], attributes: [] });
     assert.deepEqual(checkMarkup('<style>a<b c="</style><img align=left>"</style>'), { elements: [], attributes: ['align'] });
+    assert.deepEqual(checkMarkup('<script>s = `<p title=" align\n`;</script><center>'), { elements: ['center'], attributes: [] });
   });
 
   test('Checks markup after SVG and MathML without end tags of their own', () => {
