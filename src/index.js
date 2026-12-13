@@ -180,7 +180,9 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
       kind = elementKinds.get(name);
       const parent = integrationPoints.get(name);
       if ((kind === undefined && parent === undefined) || inCode || !tag.endsWith('>') || tag.endsWith('/>')) continue;
-      if (parent !== undefined && top === parent) {
+      // In integration points, same-named HTML elements are tracked, too,
+      // so their end tags close them
+      if (parent !== undefined && (top === parent || (top !== undefined && integrationPoints.has(top)))) {
         open.push(name);
         openAt.push(m.index);
         openCounts[name]++;
