@@ -386,10 +386,23 @@ describe('`checkMarkup` on text and code', () => {
     assert.deepEqual(checkMarkup('<Box label="<center>" />', { jsx: true }).elements, []);
   });
 
+  test('Ignores expressions in JSX props with `jsx`', () => {
+    const cases = [
+      '<div value={condition ? border : x} />',
+      '<div title={"<center>"} />',
+      "<div title={cond ? '<font>' : `<center> ${border} `} />",
+      '<div style={{ margin: 0 }} title={x ? "\\"<tt>" : nowrap } />',
+    ];
+    for (const html of cases) {
+      assert.deepEqual(checkMarkup(html, { jsx: true }), { elements: [], attributes: [] }, `Expected no findings for: ${html}`);
+    }
+    assert.deepEqual(checkMarkup('<td value={a ? b : c} align="left">', { jsx: true }).attributes, ['align']);
+  });
+
   test('Stays linear on many unclosed or nested region openers', () => {
     const n = 50000;
     const nested = '<svg><foreignObject>'.repeat(n);
-    for (const html of ['<svg '.repeat(n), '<title '.repeat(n), '<textarea x=" '.repeat(n), '<!--<script '.repeat(n), `<svg>${'<foreignObject '.repeat(n)}</svg>`, `${nested}${'</foreignObject></svg>'.repeat(n)}`, `${nested}${'</p>'.repeat(n)}</svg>`]) {
+    for (const html of ['<svg '.repeat(n), '<title '.repeat(n), '<textarea x=" '.repeat(n), '<!--<script '.repeat(n), `<svg>${'<foreignObject '.repeat(n)}</svg>`, `${nested}${'</foreignObject></svg>'.repeat(n)}`, `${nested}${'</p>'.repeat(n)}</svg>`, '<a b={'.repeat(n), '<a b={"'.repeat(n), '<a b={{'.repeat(n), `<a b={'${' x'.repeat(n)}`]) {
       for (const jsx of [false, true]) {
         const start = performance.now();
         checkMarkup(html, { jsx });

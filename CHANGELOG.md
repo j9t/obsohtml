@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Skipped comments, the text of `textarea` and `title`, and SVG and MathML, which have `image`, `align`, and the like of their own (HTML in SVG’s `foreignObject` is still checked)
 * Ensured obsolete element names in quoted attribute values (like `<img alt="<center>">`) aren’t reported
 * Ensured capitalized components and type arguments in JavaScript and TypeScript files (like `<Image>`, `<Center>`, or `useRef<Element>`), and their props, aren’t reported
+* Ensured identifiers and strings in JSX prop expressions (like `border` in `<div value={a ? border : b}>`) aren’t reported
 
 ### Added
 
