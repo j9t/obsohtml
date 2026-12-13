@@ -8,7 +8,7 @@
  */
 
 import { checkMarkup, locateMarkup, obsoleteElements, obsoleteAttributes } from './index.js';
-import type { Occurrence } from './index.js';
+import type { Occurrence, Options } from './index.js';
 
 // Exported arrays are readonly string arrays
 const els: readonly string[] = obsoleteElements;
@@ -16,6 +16,15 @@ const attrs: readonly string[] = obsoleteAttributes;
 
 // `checkMarkup` accepts a string and returns the correct shape
 const result: { elements: string[]; attributes: string[] } = checkMarkup('<center>test</center>');
+
+// Both functions accept options
+const options: Options = { jsx: true };
+checkMarkup('<Center />', options);
+locateMarkup('<Center />', { jsx: false });
+
+// Options are checked
+// @ts-expect-error
+checkMarkup('<center>', { jsx: 'yes' });
 
 // `checkMarkup` rejects non-string input
 // @ts-expect-error

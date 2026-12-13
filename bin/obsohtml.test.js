@@ -29,6 +29,8 @@ describe('ObsoHTML', () => {
   const tempTwigFile = path.join(tempDir, 'test.twig');
   const tempJsxFile = path.join(tempDir, 'test.jsx');
   const tempTsxFile = path.join(tempDir, 'test.tsx');
+  const tempComponentsFile = path.join(tempDir, 'components.tsx');
+  const tempScriptFile = path.join(tempDir, 'script.js');
 
   before(() => {
     fs.writeFileSync(tempFile, '<!DOCTYPE html><html><title>Test</title><body><center>Test</center></body></html>');
@@ -38,6 +40,8 @@ describe('ObsoHTML', () => {
     fs.writeFileSync(tempTwigFile, '<!DOCTYPE html><html><title>Test</title><isindex>');
     fs.writeFileSync(tempJsxFile, 'export default () => <center>Hello</center>;');
     fs.writeFileSync(tempTsxFile, 'export default (): JSX.Element => <marquee>Hello</marquee>;');
+    fs.writeFileSync(tempComponentsFile, 'const ref = useRef<Element | null>(null);\nexport default () => <Center><Image src={src} align="left" /></Center>;');
+    fs.writeFileSync(tempScriptFile, 'if (a < b) {\n  const border = 1;\n}');
   });
 
   after(() => {
@@ -48,6 +52,8 @@ describe('ObsoHTML', () => {
     fs.unlinkSync(tempTwigFile);
     fs.unlinkSync(tempJsxFile);
     fs.unlinkSync(tempTsxFile);
+    fs.unlinkSync(tempComponentsFile);
+    fs.unlinkSync(tempScriptFile);
     fs.rmdirSync(tempDir);
   });
 
@@ -103,6 +109,18 @@ describe('ObsoHTML', () => {
   test('Detects obsolete elements in TSX file', () => {
     const { stdout } = run([tempTsxFile]);
     assert.ok(stdout.includes("Found obsolete element 'marquee'"));
+  });
+
+  test('Does not report components or type arguments in JSX and TSX files', () => {
+    const { stdout, status } = run([tempComponentsFile]);
+    assert.strictEqual(stdout, '');
+    assert.strictEqual(status, 0);
+  });
+
+  test('Does not report comparisons in JavaScript files', () => {
+    const { stdout, status } = run([tempScriptFile]);
+    assert.strictEqual(stdout, '');
+    assert.strictEqual(status, 0);
   });
 
   test('Exits with code 1 when obsolete HTML is found', () => {
@@ -289,6 +307,129 @@ describe('`checkMarkup`', () => {
   });
 });
 
+describe('`checkMarkup` on text and code', () => {
+  test('Does not detect `<` followed by anything but a letter as a tag', () => {
+    for (const html of ['if (a < b) {\n  const border = 1;\n}', '<p>If a < b, align them.</p>', 'if (x < center && y)', '< font>']) {
+      assert.deepEqual(checkMarkup(html), { elements: [], attributes: [] }, `Expected no findings for: ${JSON.stringify(html)}`);
+    }
+  });
+
+  test('Ignores obsolete markup in comments', () => {
+    assert.deepEqual(checkMarkup('<!-- <center><img align=left></center> -->'), { elements: [], attributes: [] });
+    assert.deepEqual(checkMarkup('<!-- old --><center>'), { elements: ['center'], attributes: [] });
+  });
+
+  test('Ignores the text of `textarea` and `title`', () => {
+    assert.deepEqual(checkMarkup('<textarea rows=3><font>A</font></textarea><TITLE><center align=x></TITLE>'), { elements: [], attributes: [] });
+    assert.deepEqual(checkMarkup('<title>A</title><font>'), { elements: ['font'], attributes: [] });
+  });
+
+  test('Ignores SVG and MathML, which define elements and attributes of the same names', () => {
+    assert.deepEqual(checkMarkup('<svg viewBox="0 0 1 1"><image href=a.png /></svg><math><mtable align=top></mtable></math>'), { elements: [], attributes: [] });
+    assert.deepEqual(checkMarkup('<svg></svg><img align=left>'), { elements: [], attributes: ['align'] });
+  });
+
+  test('Checks markup after self-closing regions', () => {
+    assert.deepEqual(checkMarkup('<svg /><textarea/><center>'), { elements: ['center'], attributes: [] });
+  });
+
+  test('Checks markup after regions that are never closed', () => {
+    for (const html of ['<!-- <center>', '<title><center>', 'const open = \'<svg>\';\nreturn <center>;', '<svg><center></svg', '<math><center></math']) {
+      assert.deepEqual(checkMarkup(html).elements, ['center'], `Expected 'center' for: ${JSON.stringify(html)}`);
+    }
+  });
+
+  test('Ignores comment and region markers in quoted values', () => {
+    assert.deepEqual(checkMarkup('<img alt="<!--"><center><p title="-->">'), { elements: ['center'], attributes: [] });
+    assert.deepEqual(checkMarkup("<img alt='<svg>'><font><p title='</svg>'>"), { elements: ['font'], attributes: [] });
+  });
+
+  test('Ignores comment and region markers in scripts and styles', () => {
+    assert.deepEqual(checkMarkup('<script>s = "<!--";</script><center><script>t = "-->";</script>'), { elements: ['center'], attributes: [] });
+    assert.deepEqual(checkMarkup('<style>p::after { content: "<title>"; }</style><font><style>/* </title> */</style>'), { elements: ['font'], attributes: [] });
+  });
+
+  test('Checks HTML in SVG’s `foreignObject`', () => {
+    for (const jsx of [false, true]) {
+      const html = '<svg><image/><foreignObject width="1"><center><img align=left></foreignObject><image/><foreignObject/><image/></svg>';
+      assert.deepEqual(checkMarkup(html, { jsx }), { elements: ['center'], attributes: ['align'] }, `Expected findings with \`jsx\` ${jsx}`);
+    }
+  });
+
+  test('Checks HTML in SVG’s `desc` and `title` and in MathML’s text elements', () => {
+    for (const jsx of [false, true]) {
+      for (const html of ['<svg><desc><center></desc><image/></svg>', '<svg><title><center></title><image/></svg>', '<math><mtext><center></mtext><image/></math>', '<math><mi><center></mi><mo>+</mo><image/></math>', '<svg><desc><desc></desc><center></desc><image/></svg>']) {
+        assert.deepEqual(checkMarkup(html, { jsx }).elements, ['center'], `Expected only 'center' for ${html} with \`jsx\` ${jsx}`);
+      }
+    }
+    assert.deepEqual(checkMarkup('<svg><desc><title><font></title><center></desc><image/></svg>').elements, ['center']);
+  });
+
+  test('Ends SVG and `foreignObject` at their end tags only', () => {
+    const cases = [
+      '<svg><foreignObject><p title="</foreignObject>"><center></foreignObject></svg>',
+      '<svg><rect title="</svg>" desc="<!--"/><image/></svg><center><!-- -->',
+      '<svg><foreignObject><!-- </foreignObject> --><center></foreignObject></svg>',
+      '<svg><svg></svg><image/></svg><center>',
+    ];
+    for (const html of cases) {
+      assert.deepEqual(checkMarkup(html).elements, ['center'], `Expected only 'center' for: ${html}`);
+    }
+  });
+
+  test('Ends tags in scripts and styles at their end tags', () => {
+    assert.deepEqual(checkMarkup("<script>x = a<b c='</script><center>'</script>"), { elements: ['center'], attributes: [] });
+    assert.deepEqual(checkMarkup('<style>a<b c="</style><img align=left>"</style>'), { elements: [], attributes: ['align'] });
+    assert.deepEqual(checkMarkup('<script>s = `<p title=" align\n`;</script><center>'), { elements: ['center'], attributes: [] });
+  });
+
+  test('Checks markup after SVG and MathML without end tags of their own', () => {
+    for (const html of ['<svg><svg></svg><center>', '<svg><rect title="</svg>"/><center>', '<math><svg></svg><center>']) {
+      assert.deepEqual(checkMarkup(html).elements, ['center'], `Expected only 'center' for: ${html}`);
+    }
+  });
+
+  test('Detects elements in JSX props with `jsx`', () => {
+    assert.deepEqual(checkMarkup('<Box icon={<center />} />', { jsx: true }).elements, ['center']);
+    assert.deepEqual(checkMarkup('<div align="left" title={<font />}>', { jsx: true }), { elements: ['font'], attributes: ['align'] });
+    assert.deepEqual(checkMarkup('<Box label="<center>" />', { jsx: true }).elements, []);
+  });
+
+  test('Checks markup after comment and text openers in strings with `jsx`', () => {
+    for (const html of ['<div title={"<title>"} />\n<center />\n<title>A</title>', 'const s = "<!--";\nreturn <center />;\n// -->']) {
+      assert.deepEqual(checkMarkup(html, { jsx: true }).elements, ['center'], `Expected 'center' for: ${JSON.stringify(html)}`);
+    }
+  });
+
+  test('Stays linear on many unclosed or nested region openers', () => {
+    const n = 50000;
+    const nested = '<svg><foreignObject>'.repeat(n);
+    for (const html of ['<svg '.repeat(n), '<title '.repeat(n), '<textarea x=" '.repeat(n), '<!--<script '.repeat(n), `<svg>${'<foreignObject '.repeat(n)}</svg>`, `${nested}${'</foreignObject></svg>'.repeat(n)}`, `${nested}${'</p>'.repeat(n)}</svg>`]) {
+      for (const jsx of [false, true]) {
+        const start = performance.now();
+        checkMarkup(html, { jsx });
+        locateMarkup(html, { jsx });
+        const ms = performance.now() - start;
+        assert.ok(ms < 1000, `Took ${Math.round(ms)} ms for ${html.slice(0, 20)} with \`jsx\` ${jsx}`);
+      }
+    }
+  });
+
+  test('Ignores capitalized components and their props with `jsx`', () => {
+    for (const html of ['<Image src={src} />', '<Center>A</Center>', 'useRef<Element | null>(null)', '<Box align="center" />', '<Ui.Font border={0} />']) {
+      assert.deepEqual(checkMarkup(html, { jsx: true }), { elements: [], attributes: [] }, `Expected no findings for: ${html}`);
+    }
+  });
+
+  test('Detects lowercase elements and attributes with `jsx`', () => {
+    assert.deepEqual(checkMarkup('<Box><center><td align="left" /></center></Box>', { jsx: true }), { elements: ['center'], attributes: ['align'] });
+  });
+
+  test('Detects capitalized elements without `jsx`', () => {
+    assert.deepEqual(checkMarkup('<Center><Img Align=left>'), { elements: ['center'], attributes: ['align'] });
+  });
+});
+
 describe('`locateMarkup`', () => {
   test('Returns empty arrays for clean HTML', () => {
     assert.deepEqual(locateMarkup('<p>Hello <strong>world</strong></p>'), { elements: [], attributes: [] });
@@ -370,6 +511,15 @@ describe('`locateMarkup`', () => {
 
   test('Does not flag an obsolete attribute name appearing inside a quoted attribute value', () => {
     assert.deepEqual(locateMarkup('<img alt="A border between regions." border=0>').attributes, [{ name: 'border', line: 1, col: 38 }]);
+  });
+
+  test('Returns positions after ignored regions', () => {
+    const { elements } = locateMarkup('<!-- <font>\n--><svg><image/></svg>\n  <font>');
+    assert.deepEqual(elements, [{ name: 'font', line: 3, col: 3 }]);
+  });
+
+  test('Accepts `jsx`', () => {
+    assert.deepEqual(locateMarkup('<Center>\n<center>', { jsx: true }).elements, [{ name: 'center', line: 2, col: 1 }]);
   });
 
   test('Is unaffected by earlier `checkMarkup` calls', () => {

@@ -4,7 +4,7 @@
 
 ObsoHTML is a Node.js tool designed to scan HTML, PHP, Nunjucks, Twig, JavaScript, and TypeScript files for obsolete and proprietary HTML elements and attributes. It helps you identify and update deprecated HTML code to be sure to use web standards.
 
-ObsoHTML has inherent limitations and may not find all obsolete elements and attributes. If you run into a problem, please [file an issue](https://github.com/j9t/obsohtml/issues).
+ObsoHTML has inherent [limitations](#limitations) and may not find all obsolete elements and attributes. If you run into a problem, please [file an issue](https://github.com/j9t/obsohtml/issues).
 
 ## Usage
 
@@ -66,19 +66,22 @@ const located = locateMarkup('<center>\n<img align=left></center>');
 // attributes: [{ name: 'align', line: 2, col: 6 }]
 ```
 
-#### `checkMarkup(html)`
+#### `checkMarkup(html, options)`
 
 Checks an HTML string for obsolete and proprietary elements and attributes.
 
-* **Parameter**: `html` (string)—the HTML content to check
-* **Returns**: `{ elements: string[], attributes: string[] }`—arrays of found obsolete element and attribute names
+* **Parameters:**
+  * `html` (string)—the HTML content to check
+  * `options` (object, optional):
+    * `jsx` (boolean, default `false`)—reads `html` as JSX: tag names are case-sensitive, and capitalized tags (like `<Image>`) are components, which aren’t checked; the CLI uses this for JavaScript and TypeScript files
+* **Returns:** `{ elements: string[], attributes: string[] }`—arrays of found obsolete element and attribute names
 
-#### `locateMarkup(html)`
+#### `locateMarkup(html, options)`
 
 Locates every obsolete and proprietary element and attribute in an HTML string.
 
-* **Parameter**: `html` (string)—the HTML content to check
-* **Returns**: `{ elements: Occurrence[], attributes: Occurrence[] }`—every occurrence as `{ name, line, col }`, sorted by position (lines and columns start at 1; for elements, the column points to `<`, for attributes to the attribute name)
+* **Parameters:** `html` and `options`, like `checkMarkup()`
+* **Returns:** `{ elements: Occurrence[], attributes: Occurrence[] }`—every occurrence as `{ name, line, col }`, sorted by position (lines and columns start at 1; for elements, the column points to `<`, for attributes to the attribute name)
 
 #### `obsoleteElements`
 
@@ -93,6 +96,24 @@ Array of obsolete or proprietary HTML attribute names checked by ObsoHTML.
 The script will output messages to the console indicating any obsolete elements or attributes found in the scanned files, one per occurrence, along with where they were detected (`path:line:col`).
 
 The script exits with code `1` if any obsolete HTML is found, and `0` if none is found, making it suitable for use in CI pipelines.
+
+## Limitations
+
+ObsoHTML doesn’t parse HTML—most of the files it checks, like templates and scripts, aren’t pure HTML. Instead, it looks for tags (`<` followed by a letter) and checks their names and attributes, including tags in strings, as those may end up in a page (like `innerHTML = '<center>'`). It skips what isn’t HTML to check: quoted attribute values, SVG and MathML (except HTML in SVG’s `foreignObject`, `desc`, and `title`, and in MathML’s text elements like `mtext`), comments and the text of `textarea` and `title` (except in JavaScript and TypeScript files, where they may be strings), and, in JavaScript and TypeScript files, capitalized components (like `<Image>`).
+
+This works for most code, but ObsoHTML may still report what isn’t a problem:
+
+* Template expressions in tags, like `border` in `<p {{ border }}>`
+* Comparisons without spaces in JavaScript and TypeScript, like `border` in `if(a<b){const border=1;}`, which are read like tags
+* Markup following a comment, `textarea`, `title`, `svg`, or `math` that’s never closed, which browsers would ignore, but which ObsoHTML checks, as in code such an opener may just be a string
+
+And it may miss what is a problem:
+
+* Attributes written by template code (like `<td <?= $align ?>>`), and markup put together from parts
+* Capitalized HTML in JavaScript and TypeScript strings (like `'<CENTER>'`), which is read like JSX
+* HTML in MathML’s `annotation-xml`
+* Attributes directly following a quoted value (like `<td class="x"align=left>`)
+* In JSX, attributes following a prop that holds markup or `>` (like `align` in `<div title={<b />} align="left">` or `<div onClick={() => go()} align="left">`)
 
 ## Background
 
