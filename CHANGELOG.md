@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Fixed
 
 * Ensured `<` followed by anything but a letter doesn’t start a tag, so comparisons and text like `a < b` no longer lead to reported attributes (like `border` in `if (a < b) { const border = 1; }`), and `< font>` is no longer reported
-* Skipped comments and the text of `textarea` and `title` (except in JavaScript and TypeScript files), and SVG and MathML, which have `image`, `align`, and the like of their own (HTML in SVG’s `foreignObject` is still checked)
+* Skipped comments and the text of `textarea` and `title` (except in JavaScript and TypeScript files), and SVG and MathML, which have `image`, `align`, and the like of their own (HTML in SVG’s `foreignObject`, `desc`, and `title` as well as in MathML’s text elements is still checked)
 * Ensured obsolete element names in quoted attribute values (like `<img alt="<center>">`) aren’t reported
 * Ensured capitalized components and type arguments in JavaScript and TypeScript files (like `<Image>`, `<Center>`, or `useRef<Element>`), and their props, aren’t reported
 

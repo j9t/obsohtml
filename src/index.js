@@ -53,18 +53,29 @@ const tagAttributeRegex = new RegExp(`=\\s*"[^"]*(?:"|$)|=\\s*'[^']*(?:'|$)|\\s(
 
 // Elements whose content needs care: text (in `textarea` and `title`) and
 // foreign content (SVG and MathML, which have `image`, `align`, and the like
-// of their own) isn’t checked, though HTML in SVG’s `foreignObject` is; code
-// is checked but, as its markup may be strings, changes nothing about what is
-/** @type {Map<string, 'text' | 'foreign' | 'foreignObject' | 'code'>} */
+// of their own) isn’t checked, though HTML in integration points is; code is
+// checked but, as its markup may be strings, changes nothing about what is
+/** @type {Map<string, 'text' | 'foreign' | 'code'>} */
 const elementKinds = new Map([
   ['textarea', 'text'],
   ['title', 'text'],
   ['svg', 'foreign'],
   ['math', 'foreign'],
-  ['foreignObject', 'foreignObject'],
-  ['foreignobject', 'foreignObject'],
   ['script', 'code'],
   ['style', 'code'],
+]);
+
+// Elements in which SVG and MathML hold HTML again, with the element they do so in
+const integrationPoints = new Map([
+  ['foreignObject', 'svg'],
+  ['foreignobject', 'svg'],
+  ['desc', 'svg'],
+  ['title', 'svg'],
+  ['mi', 'math'],
+  ['mo', 'math'],
+  ['mn', 'math'],
+  ['ms', 'math'],
+  ['mtext', 'math'],
 ]);
 
 const closerRegexes = {
@@ -105,7 +116,7 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
   const foreignTokenRegex = new RegExp(foreignTokenRegexes[mode]);
   // One copy per scan rather than one per tag
   const attributeRegex = new RegExp(tagAttributeRegex);
-  // Open SVG, MathML, and `foreignObject` elements, innermost last
+  // Open SVG and MathML elements and integration points, innermost last
   /** @type {string[]} */
   const open = [];
   // Where each of them starts
@@ -113,7 +124,8 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
   const openAt = [];
   // Without a prototype, so end tags like `</constructor>` find nothing
   /** @type {Record<string, number>} */
-  const openCounts = Object.assign(Object.create(null), { svg: 0, math: 0, foreignObject: 0 });
+  const openCounts = Object.create(null);
+  for (const openName of ['svg', 'math', ...integrationPoints.keys()]) openCounts[openName] = 0;
   // Names without closers further on
   /** @type {Set<string>} */
   const unclosed = new Set();
@@ -137,8 +149,7 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
     if (m[2] !== undefined) {
       // Incomplete end tags, as at the end of the document, close nothing
       if (inCode || !tag.endsWith('>')) continue;
-      const endName = mode === 'html' ? m[2].toLowerCase() : m[2];
-      const openName = endName === 'foreignobject' ? 'foreignObject' : endName;
+      const openName = mode === 'html' ? m[2].toLowerCase() : m[2];
       // Only names that are open are searched for, so other end tags cost nothing
       if (!openCounts[openName]) continue;
       const at = open.lastIndexOf(openName);
@@ -162,13 +173,22 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
       name = mode === 'html' ? m[1].toLowerCase() : m[1];
       // Not `open[open.length - 1]`, which, reading past an empty array, is slow
       const top = open.length === 0 ? undefined : open[open.length - 1];
-      if (paired === null && (top === undefined || top === 'foreignObject')) {
+      if (paired === null && (top === undefined || integrationPoints.has(top))) {
         if (obsoleteElementSet.has(name) && onFound('element', name, m.index) === false) return;
         if (!scanTag(tag, m.index, attributeRegex, onFound)) return;
       }
       kind = elementKinds.get(name);
+      const parent = integrationPoints.get(name);
+      if ((kind === undefined && parent === undefined) || inCode || !tag.endsWith('>') || tag.endsWith('/>')) continue;
+      if (parent !== undefined && top === parent) {
+        open.push(name);
+        openAt.push(m.index);
+        openCounts[name]++;
+        scanRegex = resumeAt(foreignTokenRegex, position);
+        continue;
+      }
       // In JSX, a text opener is likely in a string, while skipping text would gain little
-      if (kind === undefined || (kind === 'text' && mode === 'jsx') || inCode || !tag.endsWith('>') || tag.endsWith('/>')) continue;
+      if (kind === undefined || (kind === 'text' && mode === 'jsx')) continue;
       if (kind === 'foreign') {
         // Only start tags that end tags close open foreign content
         if (paired === null && m.index >= closedUntil) {
@@ -178,16 +198,6 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
           open.push(name);
           openAt.push(m.index);
           openCounts[name]++;
-          scanRegex = resumeAt(foreignTokenRegex, position);
-        }
-        continue;
-      }
-      if (kind === 'foreignObject') {
-        // In HTML, names are lowercase by now; in JSX, only `foreignObject` is one
-        if (top === 'svg' && (mode === 'html' || name === 'foreignObject')) {
-          open.push(kind);
-          openAt.push(m.index);
-          openCounts[kind]++;
           scanRegex = resumeAt(foreignTokenRegex, position);
         }
         continue;

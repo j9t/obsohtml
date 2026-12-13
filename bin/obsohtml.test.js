@@ -356,6 +356,14 @@ describe('`checkMarkup` on text and code', () => {
     }
   });
 
+  test('Checks HTML in SVG’s `desc` and `title` and in MathML’s text elements', () => {
+    for (const jsx of [false, true]) {
+      for (const html of ['<svg><desc><center></desc><image/></svg>', '<svg><title><center></title><image/></svg>', '<math><mtext><center></mtext><image/></math>', '<math><mi><center></mi><mo>+</mo><image/></math>']) {
+        assert.deepEqual(checkMarkup(html, { jsx }).elements, ['center'], `Expected only 'center' for ${html} with \`jsx\` ${jsx}`);
+      }
+    }
+  });
+
   test('Ends SVG and `foreignObject` at their end tags only', () => {
     const cases = [
       '<svg><foreignObject><p title="</foreignObject>"><center></foreignObject></svg>',
