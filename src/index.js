@@ -29,7 +29,8 @@ const obsoleteElementSet = new Set(obsoleteElements);
 const startTagSources = {
   html: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
   // @@ Resume tags after props holding markup (like `title={<b />}`), probably with a JSX parser
-  jsx: String.raw`<!--|<([a-zA-Z][^\s/>]*)(?:[^<>=]+|<(?![a-zA-Z])|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
+  // JSX has no comments of this kind, so `<!--` is likely in a string
+  jsx: String.raw`<([a-zA-Z][^\s/>]*)(?:[^<>=]+|<(?![a-zA-Z])|=\s*"[^"]*"|=\s*'[^']*'|=)*>?`,
 };
 const endTagSources = {
   html: String.raw`<\/([a-zA-Z][^\s/>]*)[^>]*>?`,
@@ -166,7 +167,8 @@ function scanMarkup(html, mode, onFound, from = 0, codeEndFrom = -1, paired = nu
         if (!scanTag(tag, m.index, attributeRegex, onFound)) return;
       }
       kind = elementKinds.get(name);
-      if (kind === undefined || inCode || !tag.endsWith('>') || tag.endsWith('/>')) continue;
+      // In JSX, a text opener is likely in a string, while skipping text would gain little
+      if (kind === undefined || (kind === 'text' && mode === 'jsx') || inCode || !tag.endsWith('>') || tag.endsWith('/>')) continue;
       if (kind === 'foreign') {
         // Only start tags that end tags close open foreign content
         if (paired === null && m.index >= closedUntil) {

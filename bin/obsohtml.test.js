@@ -386,6 +386,12 @@ describe('`checkMarkup` on text and code', () => {
     assert.deepEqual(checkMarkup('<Box label="<center>" />', { jsx: true }).elements, []);
   });
 
+  test('Checks markup after comment and text openers in strings with `jsx`', () => {
+    for (const html of ['<div title={"<title>"} />\n<center />\n<title>A</title>', 'const s = "<!--";\nreturn <center />;\n// -->']) {
+      assert.deepEqual(checkMarkup(html, { jsx: true }).elements, ['center'], `Expected 'center' for: ${JSON.stringify(html)}`);
+    }
+  });
+
   test('Stays linear on many unclosed or nested region openers', () => {
     const n = 50000;
     const nested = '<svg><foreignObject>'.repeat(n);

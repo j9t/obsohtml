@@ -99,7 +99,7 @@ The script exits with code `1` if any obsolete HTML is found, and `0` if none is
 
 ## Limitations
 
-ObsoHTML doesn’t parse HTML—most of the files it checks, like templates and scripts, aren’t pure HTML. Instead, it looks for tags (`<` followed by a letter) and checks their names and attributes, including tags in strings, as those may end up in a page (like `innerHTML = '<center>'`). It skips what isn’t HTML to check: comments, quoted attribute values, the text of `textarea` and `title`, SVG and MathML (except HTML in SVG’s `foreignObject`), and, in JavaScript and TypeScript files, capitalized components (like `<Image>`).
+ObsoHTML doesn’t parse HTML—most of the files it checks, like templates and scripts, aren’t pure HTML. Instead, it looks for tags (`<` followed by a letter) and checks their names and attributes, including tags in strings, as those may end up in a page (like `innerHTML = '<center>'`). It skips what isn’t HTML to check: quoted attribute values, SVG and MathML (except HTML in SVG’s `foreignObject`), comments and the text of `textarea` and `title` (except in JavaScript and TypeScript files, where they may be strings), and, in JavaScript and TypeScript files, capitalized components (like `<Image>`).
 
 This works for most code, but ObsoHTML may still report what isn’t a problem:
 
@@ -111,7 +111,7 @@ And it may miss what is a problem:
 * Attributes written by template code (like `<td <?= $align ?>>`), and markup put together from parts
 * Capitalized HTML in JavaScript and TypeScript strings (like `'<CENTER>'`), which is read like JSX
 * Attributes directly following a quoted value (like `<td class="x"align=left>`)
-* In JSX, attributes following a prop that holds markup (like `align` in `<div title={<b />} align="left">`)
+* In JSX, attributes following a prop that holds markup or `>` (like `align` in `<div title={<b />} align="left">` or `<div onClick={() => go()} align="left">`)
 
 ## Background
 
